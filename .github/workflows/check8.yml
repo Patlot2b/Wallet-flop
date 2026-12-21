@@ -1,0 +1,45 @@
+name: Check keystore accounts
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLOP_KEYSTORE_JSON: ${{ secrets.FLOP_KEYSTORE_JSON }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check 8 accounts
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p work && cd work
+          npm init -y >/dev/null 2>&1
+          npm i --silent @polkadot/api @polkadot/util-crypto
+          cat > check.mjs <<'EOF'
+          const log=(o)=>console.log(JSON.stringify(o));
+          const {cryptoWaitReady,encodeAddress}=await import('@polkadot/util-crypto');
+          const {ApiPromise,WsProvider}=await import('@polkadot/api');
+          await cryptoWaitReady();
+          const parsed=JSON.parse(process.env.FLOP_KEYSTORE_JSON);
+          const accounts=Array.isArray(parsed.accounts)?parsed.accounts:[parsed];
+          const api=await ApiPromise.create({provider:new WsProvider('wss://testnet.flop.network')});
+          for(const a of accounts){
+            let ss58=null;
+            if(/^0x[0-9a-fA-F]{64}$/.test(a.address)){try{ss58=encodeAddress(a.address,42);}catch{}}
+            else if(a.address.startsWith('5'))ss58=a.address;
+            let free=null,reserved=null;
+            if(ss58){
+              const acc=await api.query.system.account(ss58);
+              free=Number(BigInt(acc.data.free.toString()))/1e18;
+              reserved=Number(BigInt(acc.data.reserved.toString()))/1e18;
+            }
+            log({address:a.address,ss58,freeFlop:free,reservedFlop:reserved,meta:a.meta||null});
+          }
+          await api.disconnect();
+          EOF
+          node check.mjs
