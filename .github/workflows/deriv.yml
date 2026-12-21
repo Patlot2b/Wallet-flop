@@ -1,0 +1,44 @@
+name: Check phrase derivations
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KEY_PHRASE_FLOP: ${{ secrets.KEY_PHRASE_FLOP }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check derivations
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p work && cd work
+          npm init -y >/dev/null 2>&1
+          npm i --silent @polkadot/api @polkadot/keyring @polkadot/util-crypto
+          cat > deriv.mjs <<'EOF'
+          const log=(o)=>console.log(JSON.stringify(o));
+          const {Keyring}=await import('@polkadot/keyring');
+          const {cryptoWaitReady}=await import('@polkadot/util-crypto');
+          const {ApiPromise,WsProvider}=await import('@polkadot/api');
+          await cryptoWaitReady();
+          const phrase=(process.env.KEY_PHRASE_FLOP||'').trim();
+          const api=await ApiPromise.create({provider:new WsProvider('wss://testnet.flop.network')});
+          const paths=['','//polkadot','//kusama','//substrate','//0','//1','//2','//flop','//testnet'];
+          for(const type of ['sr25519','ed25519']){
+            const kr=new Keyring({type,ss58Format:42});
+            for(const p of paths){
+              try{
+                const pair=kr.addFromUri(phrase+p);
+                const acc=await api.query.system.account(pair.address);
+                log({type,path:p||'(default)',address:pair.address,freeFlop:Number(BigInt(acc.data.free.toString()))/1e18,reservedFlop:Number(BigInt(acc.data.reserved.toString()))/1e18});
+              }catch(e){log({type,path:p,err:String(e.message).slice(0,80)});}
+            }
+          }
+          await api.disconnect();
+          EOF
+          node deriv.mjs
