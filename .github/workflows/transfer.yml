@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      KEY_PHRASE_FLOP: ${{ secrets.KEY_PHRASE_FLOP }}
+      PRIVATE_KEY_FLOP: ${{ secrets.PRIVATE_KEY_FLOP }}
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -26,8 +26,8 @@ jobs:
           const {cryptoWaitReady}=await import('@polkadot/util-crypto');
           const {ApiPromise,WsProvider}=await import('@polkadot/api');
           await cryptoWaitReady();
-          const raw=(process.env.KEY_PHRASE_FLOP||'').trim();
-          if(!raw){log({err:'KEY_PHRASE_FLOP empty'});process.exit(2);}
+          const raw=(process.env.PRIVATE_KEY_FLOP||'').trim();
+          if(!raw){log({err:'PRIVATE_KEY_FLOP empty'});process.exit(2);}
           const kr=new Keyring({type:'sr25519',ss58Format:42});
           let pair;
           try{pair=kr.addFromUri(raw);}catch(e){
