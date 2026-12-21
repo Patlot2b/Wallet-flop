@@ -28,11 +28,23 @@ jobs:
           const {ApiPromise,WsProvider}=await import('@polkadot/api');
           await cryptoWaitReady();
           const kr=new Keyring({type:'sr25519',ss58Format:42});
-          let pair;
-          try{
-            pair=kr.addFromJson(JSON.parse(process.env.FLOP_KEYSTORE_JSON));
-            pair.decodePkcs8(process.env.FLOP_KEY_PASSWORD);
-          }catch(e){log({err:'keystore unlock failed',detail:String(e.message).slice(0,150)});process.exit(2);}
+          const parsed=JSON.parse(process.env.FLOP_KEYSTORE_JSON);
+          const accounts=Array.isArray(parsed.accounts)?parsed.accounts:[parsed];
+          log({accountsInKeystore:accounts.length,addresses:accounts.map(a=>a.address)});
+          const api0=await ApiPromise.create({provider:new WsProvider('wss://testnet.flop.network')});
+          let pair=null,bestFree=-1n;
+          for(const a of accounts){
+            try{
+              const p=kr.addFromJson(a);
+              p.decodePkcs8(process.env.FLOP_KEY_PASSWORD);
+              const acc=await api0.query.system.account(p.address);
+              const free=BigInt(acc.data.free.toString());
+              log({candidate:p.address,freeFlop:Number(free)/1e18});
+              if(free>bestFree){bestFree=free;pair=p;}
+            }catch(e){log({unlockFail:a.address,detail:String(e.message).slice(0,120)});}
+          }
+          await api0.disconnect();
+          if(!pair){log({err:'no account unlocked'});process.exit(2);}
           const dest='5G4Mk5ZNvpuNCvzHjAN1qXnBrhakvzUyiUoQjs1RApk5uNAz';
           log({from:pair.address});
           if(pair.address===dest){log({err:'same as destination'});process.exit(3);}
