@@ -8,13 +8,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      FLOP_KEYSTORE_JSON: ${{ secrets.FLOP_KEYSTORE_JSON }}
-      FLOP_KEY_PASSWORD: ${{ secrets.FLOP_KEY_PASSWORD }}
+      FLOP_PRIVATE_KEY: ${{ secrets.FLOP_PRIVATE_KEY }}
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Transfer 2.5 FLOP
+      - name: Transfer to phrase wallet
         shell: bash
         run: |
           set -uo pipefail
@@ -27,24 +26,14 @@ jobs:
           const {cryptoWaitReady}=await import('@polkadot/util-crypto');
           const {ApiPromise,WsProvider}=await import('@polkadot/api');
           await cryptoWaitReady();
+          const raw=(process.env.FLOP_PRIVATE_KEY||'').trim();
+          if(!raw){log({err:'FLOP_PRIVATE_KEY empty'});process.exit(2);}
           const kr=new Keyring({type:'sr25519',ss58Format:42});
-          const parsed=JSON.parse(process.env.FLOP_KEYSTORE_JSON);
-          const accounts=Array.isArray(parsed.accounts)?parsed.accounts:[parsed];
-          log({accountsInKeystore:accounts.length,addresses:accounts.map(a=>a.address)});
-          const api0=await ApiPromise.create({provider:new WsProvider('wss://testnet.flop.network')});
-          let pair=null,bestFree=-1n;
-          for(const a of accounts){
-            try{
-              const p=kr.addFromJson(a);
-              p.decodePkcs8(process.env.FLOP_KEY_PASSWORD);
-              const acc=await api0.query.system.account(p.address);
-              const free=BigInt(acc.data.free.toString());
-              log({candidate:p.address,freeFlop:Number(free)/1e18});
-              if(free>bestFree){bestFree=free;pair=p;}
-            }catch(e){log({unlockFail:a.address,detail:String(e.message).slice(0,120)});}
+          let pair;
+          try{pair=kr.addFromUri(raw);}catch(e){
+            try{const b=Buffer.from(raw.replace(/^0x/,''),'hex');pair=kr.addFromSeed(b.subarray(0,32));}
+            catch(e2){log({err:'cannot derive',detail:String(e.message).slice(0,120)});process.exit(2);}
           }
-          await api0.disconnect();
-          if(!pair){log({err:'no account unlocked'});process.exit(2);}
           const dest='5G4Mk5ZNvpuNCvzHjAN1qXnBrhakvzUyiUoQjs1RApk5uNAz';
           log({from:pair.address});
           if(pair.address===dest){log({err:'same as destination'});process.exit(3);}
@@ -52,15 +41,17 @@ jobs:
           const acc=await api.query.system.account(pair.address);
           const free=BigInt(acc.data.free.toString());
           log({freeFlop:Number(free)/1e18});
-          const amount=2500000000000000000n;
-          if(free<amount+100000000000000000n){log({err:'insufficient',freeFlop:Number(free)/1e18});await api.disconnect();process.exit(4);}
+          const keep=50000000000000000n;
+          const amount=free-keep>2500000000000000000n?2500000000000000000n:free-keep;
+          if(amount<=0n){log({err:'insufficient',freeFlop:Number(free)/1e18});await api.disconnect();process.exit(4);}
+          log({transferFlop:Number(amount)/1e18});
           const hash=await new Promise((res,rej)=>{
             api.tx.balances.transferKeepAlive(dest,amount).signAndSend(pair,({status,dispatchError,txHash})=>{
               if(dispatchError)rej(new Error(dispatchError.toString()));
               if(status.isFinalized)res(txHash.toHex());
             }).catch(rej);
           });
-          log({transferred:2.5,from:pair.address,to:dest,tx:hash});
+          log({transferred:Number(amount)/1e18,from:pair.address,to:dest,tx:hash});
           const acc2=await api.query.system.account(dest);
           log({destFreeFlop:Number(BigInt(acc2.data.free.toString()))/1e18});
           await api.disconnect();
